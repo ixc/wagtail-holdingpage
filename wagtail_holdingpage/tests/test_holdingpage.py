@@ -16,6 +16,8 @@ from wagtail_holdingpage.factories import (
     SuperAdminFactory,
     UserFactory,
 )
+from wagtail_holdingpage.signals import holdingpage_toggled
+from wagtail_holdingpage.tests.testapp import hooks as testapp_hooks
 from wagtail_holdingpage.tests.testapp.views import another_view
 
 
@@ -223,6 +225,33 @@ class HoldingPageMiddlewareTestCase(HoldingPageTestMixin, TestCase):
 
             holdingpage_registry.allowed_views = old_views  # Restore old paths
 
+    def test_allowed_view_with_query_string(self):
+        HoldingPageSettingsFactory(site=self.site, holdingpage_active=True)
+        holdingpage_registry.load_settings()
+        self.assertNormalPage("/exact/a_view/?month=1")
+
+    def test_decorated_view_with_query_string(self):
+        HoldingPageSettingsFactory(site=self.site, holdingpage_active=True)
+        holdingpage_registry.load_settings()
+        self.assertNormalPage("/exact/decorated/?month=1")
+
+    @override_settings(
+        HOLDINGPAGE_HOOKS=["wagtail_holdingpage.tests.testapp.hooks.recording_hook"]
+    )
+    def test_hooks_are_not_run_for_allowed_views_or_paths(self):
+        HoldingPageSettingsFactory(site=self.site, holdingpage_active=True)
+        holdingpage_registry.load_settings()
+        testapp_hooks.calls.clear()
+        self.addCleanup(testapp_hooks.calls.clear)
+
+        self.assertNormalPage("/a_view/")
+        self.assertNormalPage("/decorated/")
+        self.assertNormalPage("/a_path/")
+        self.assertEqual(testapp_hooks.calls, [])
+
+        self.assertHoldingPage("/not_decorated/", holdingpage_url=None)
+        self.assertEqual(testapp_hooks.calls, ["/not_decorated/"])
+
 
 @ddt
 @override_settings(
@@ -397,3 +426,99 @@ class SettingsTest(HoldingPageTestMixin, TestCase):
             path="/",
             status_code=HTTPStatus.SERVICE_UNAVAILABLE,
         )
+
+
+@override_settings(
+    ROOT_URLCONF="wagtail_holdingpage.tests.urls",
+    HOLDINGPAGE_TEMPLATE_NAME="wagtail_holdingpage/holdingpage.html",
+)
+class HoldingPageToggledSignalTest(HoldingPageTestMixin, TestCase):
+    def capture_toggles(self):
+        received = []
+
+        def receiver(**kwargs):
+            received.append(kwargs)
+
+        holdingpage_toggled.connect(receiver, weak=False, dispatch_uid="test")
+        self.addCleanup(holdingpage_toggled.disconnect, dispatch_uid="test")
+        return received
+
+    def test_sent_when_turned_on(self):
+        settings = HoldingPageSettingsFactory(site=self.site, holdingpage_active=False)
+        received = self.capture_toggles()
+
+        settings.holdingpage_active = True
+        with self.captureOnCommitCallbacks(execute=True):
+            settings.save()
+
+        self.assertEqual(len(received), 1)
+        self.assertIs(received[0]["active"], True)
+        self.assertEqual(received[0]["instance"], settings)
+        self.assertEqual(received[0]["site"], self.site)
+
+    def test_sent_when_turned_off(self):
+        settings = HoldingPageSettingsFactory(site=self.site, holdingpage_active=True)
+        received = self.capture_toggles()
+
+        settings.holdingpage_active = False
+        with self.captureOnCommitCallbacks(execute=True):
+            settings.save()
+
+        self.assertEqual([kwargs["active"] for kwargs in received], [False])
+
+    def test_not_sent_when_active_is_unchanged(self):
+        settings = HoldingPageSettingsFactory(site=self.site, holdingpage_active=True)
+        received = self.capture_toggles()
+
+        settings.allow_staff = True
+        with self.captureOnCommitCallbacks(execute=True):
+            settings.save()
+
+        self.assertEqual(received, [])
+
+    def test_not_sent_when_active_is_excluded_from_update_fields(self):
+        settings = HoldingPageSettingsFactory(site=self.site, holdingpage_active=False)
+        received = self.capture_toggles()
+
+        settings.holdingpage_active = True
+        with self.captureOnCommitCallbacks(execute=True):
+            settings.save(update_fields=["allow_staff"])
+
+        self.assertEqual(received, [])
+
+    def test_sent_when_active_is_in_update_fields(self):
+        settings = HoldingPageSettingsFactory(site=self.site, holdingpage_active=False)
+        received = self.capture_toggles()
+
+        settings.holdingpage_active = True
+        with self.captureOnCommitCallbacks(execute=True):
+            settings.save(update_fields=["holdingpage_active"])
+
+        self.assertEqual([kwargs["active"] for kwargs in received], [True])
+
+    def test_sent_when_created_active(self):
+        received = self.capture_toggles()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            HoldingPageSettingsFactory(site=self.site, holdingpage_active=True)
+
+        self.assertEqual([kwargs["active"] for kwargs in received], [True])
+
+    def test_not_sent_when_created_inactive(self):
+        received = self.capture_toggles()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            HoldingPageSettingsFactory(site=self.site, holdingpage_active=False)
+
+        self.assertEqual(received, [])
+
+    def test_not_sent_until_the_transaction_commits(self):
+        settings = HoldingPageSettingsFactory(site=self.site, holdingpage_active=False)
+        received = self.capture_toggles()
+
+        settings.holdingpage_active = True
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            settings.save()
+
+        self.assertEqual(received, [])
+        self.assertEqual(len(callbacks), 1)
