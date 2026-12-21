@@ -16,6 +16,7 @@ from wagtail_holdingpage.factories import (
     SuperAdminFactory,
     UserFactory,
 )
+from wagtail_holdingpage.signals import holdingpage_toggled
 from wagtail_holdingpage.tests.testapp import hooks as testapp_hooks
 from wagtail_holdingpage.tests.testapp.views import another_view
 
@@ -425,3 +426,79 @@ class SettingsTest(HoldingPageTestMixin, TestCase):
             path="/",
             status_code=HTTPStatus.SERVICE_UNAVAILABLE,
         )
+
+
+@override_settings(
+    ROOT_URLCONF="wagtail_holdingpage.tests.urls",
+    HOLDINGPAGE_TEMPLATE_NAME="wagtail_holdingpage/holdingpage.html",
+)
+class HoldingPageToggledSignalTest(HoldingPageTestMixin, TestCase):
+    def capture_toggles(self):
+        received = []
+
+        def receiver(**kwargs):
+            received.append(kwargs)
+
+        holdingpage_toggled.connect(receiver, weak=False, dispatch_uid="test")
+        self.addCleanup(holdingpage_toggled.disconnect, dispatch_uid="test")
+        return received
+
+    def test_sent_when_turned_on(self):
+        settings = HoldingPageSettingsFactory(site=self.site, holdingpage_active=False)
+        received = self.capture_toggles()
+
+        settings.holdingpage_active = True
+        with self.captureOnCommitCallbacks(execute=True):
+            settings.save()
+
+        self.assertEqual(len(received), 1)
+        self.assertIs(received[0]["active"], True)
+        self.assertEqual(received[0]["instance"], settings)
+        self.assertEqual(received[0]["site"], self.site)
+
+    def test_sent_when_turned_off(self):
+        settings = HoldingPageSettingsFactory(site=self.site, holdingpage_active=True)
+        received = self.capture_toggles()
+
+        settings.holdingpage_active = False
+        with self.captureOnCommitCallbacks(execute=True):
+            settings.save()
+
+        self.assertEqual([kwargs["active"] for kwargs in received], [False])
+
+    def test_not_sent_when_active_is_unchanged(self):
+        settings = HoldingPageSettingsFactory(site=self.site, holdingpage_active=True)
+        received = self.capture_toggles()
+
+        settings.allow_staff = True
+        with self.captureOnCommitCallbacks(execute=True):
+            settings.save()
+
+        self.assertEqual(received, [])
+
+    def test_sent_when_created_active(self):
+        received = self.capture_toggles()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            HoldingPageSettingsFactory(site=self.site, holdingpage_active=True)
+
+        self.assertEqual([kwargs["active"] for kwargs in received], [True])
+
+    def test_not_sent_when_created_inactive(self):
+        received = self.capture_toggles()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            HoldingPageSettingsFactory(site=self.site, holdingpage_active=False)
+
+        self.assertEqual(received, [])
+
+    def test_not_sent_until_the_transaction_commits(self):
+        settings = HoldingPageSettingsFactory(site=self.site, holdingpage_active=False)
+        received = self.capture_toggles()
+
+        settings.holdingpage_active = True
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            settings.save()
+
+        self.assertEqual(received, [])
+        self.assertEqual(len(callbacks), 1)
