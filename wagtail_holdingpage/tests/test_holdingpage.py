@@ -16,6 +16,7 @@ from wagtail_holdingpage.factories import (
     SuperAdminFactory,
     UserFactory,
 )
+from wagtail_holdingpage.tests.testapp import hooks as testapp_hooks
 from wagtail_holdingpage.tests.testapp.views import another_view
 
 
@@ -222,6 +223,33 @@ class HoldingPageMiddlewareTestCase(HoldingPageTestMixin, TestCase):
             self.assertNormalPage("/another_view/")
 
             holdingpage_registry.allowed_views = old_views  # Restore old paths
+
+    def test_allowed_view_with_query_string(self):
+        HoldingPageSettingsFactory(site=self.site, holdingpage_active=True)
+        holdingpage_registry.load_settings()
+        self.assertNormalPage("/exact/a_view/?month=1")
+
+    def test_decorated_view_with_query_string(self):
+        HoldingPageSettingsFactory(site=self.site, holdingpage_active=True)
+        holdingpage_registry.load_settings()
+        self.assertNormalPage("/exact/decorated/?month=1")
+
+    @override_settings(
+        HOLDINGPAGE_HOOKS=["wagtail_holdingpage.tests.testapp.hooks.recording_hook"]
+    )
+    def test_hooks_are_not_run_for_allowed_views_or_paths(self):
+        HoldingPageSettingsFactory(site=self.site, holdingpage_active=True)
+        holdingpage_registry.load_settings()
+        testapp_hooks.calls.clear()
+        self.addCleanup(testapp_hooks.calls.clear)
+
+        self.assertNormalPage("/a_view/")
+        self.assertNormalPage("/decorated/")
+        self.assertNormalPage("/a_path/")
+        self.assertEqual(testapp_hooks.calls, [])
+
+        self.assertHoldingPage("/not_decorated/", holdingpage_url=None)
+        self.assertEqual(testapp_hooks.calls, ["/not_decorated/"])
 
 
 @ddt

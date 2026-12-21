@@ -14,5 +14,7 @@ urlpatterns = [
     re_path(r"^not_decorated/", views.not_decorated_view),
     re_path(r"^a_view/", views.a_view),
     re_path(r"^another_view/", views.another_view),
+    path("exact/a_view/", views.a_view),
+    path("exact/decorated/", views.decorated_view),
     path("", include(wagtail_urls)),
 ]
