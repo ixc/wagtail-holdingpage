@@ -53,3 +53,38 @@ Optionally, set `HOLDINGPAGE_REDIRECT_URL` in your Django settings to specify a 
 ```python
 HOLDINGPAGE_REDIRECT_URL = "https://otherdomain.com/maintenance/"
 ```
+
+## Order of checks
+
+When holding page mode is on, a request is let through if, in order:
+
+1. its view is decorated with `wagtail_holdingpage.decorators.allowed_view`, or
+   listed in `HOLDINGPAGE_ALLOWED_VIEWS` (the query string doesn't matter);
+2. its path matches `HOLDINGPAGE_ALLOWED_URL_PATTERNS` or an allowed page; or
+3. a hook returns `True` (`HOLDINGPAGE_HOOKS`, plus `allow_staff` if enabled).
+
+Hooks only run when nothing earlier matched, so allowed public endpoints don't
+load the session.
+
+## Signals
+
+`wagtail_holdingpage.signals.holdingpage_toggled` is sent when a site's holding
+page is turned on or off, after the change commits. Receivers get `sender`
+(`HoldingPageSettings`), `instance`, `site` and `active` (the new value). It
+isn't sent for saves that don't change `holdingpage_active`, for `loaddata`, or
+for `QuerySet.update()`.
+
+Use it to purge page caches. Without that, a cache in front of the middleware
+keeps serving pages after the holding page is turned on:
+
+```python
+from django.dispatch import receiver
+from wagtail_holdingpage.signals import holdingpage_toggled
+
+
+@receiver(holdingpage_toggled)
+def purge_page_cache(sender, site, active, **kwargs): ...
+```
+
+`HOLDINGPAGE_CLEAR_CACHE_ON_SAVE = True` still clears Django's `default` cache
+on every settings save.
