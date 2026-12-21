@@ -71,8 +71,9 @@ load the session.
 `wagtail_holdingpage.signals.holdingpage_toggled` is sent when a site's holding
 page is turned on or off, after the change commits. Receivers get `sender`
 (`HoldingPageSettings`), `instance`, `site` and `active` (the new value). It
-isn't sent for saves that don't change `holdingpage_active`, for `loaddata`, or
-for `QuerySet.update()`.
+isn't sent for saves that don't change `holdingpage_active` (including
+`save(update_fields=...)` without it), for `loaddata`, or for
+`QuerySet.update()`.
 
 Use it to purge page caches. Without that, a cache in front of the middleware
 keeps serving pages after the holding page is turned on:

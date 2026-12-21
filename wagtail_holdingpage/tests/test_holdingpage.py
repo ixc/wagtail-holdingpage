@@ -476,6 +476,26 @@ class HoldingPageToggledSignalTest(HoldingPageTestMixin, TestCase):
 
         self.assertEqual(received, [])
 
+    def test_not_sent_when_active_is_excluded_from_update_fields(self):
+        settings = HoldingPageSettingsFactory(site=self.site, holdingpage_active=False)
+        received = self.capture_toggles()
+
+        settings.holdingpage_active = True
+        with self.captureOnCommitCallbacks(execute=True):
+            settings.save(update_fields=["allow_staff"])
+
+        self.assertEqual(received, [])
+
+    def test_sent_when_active_is_in_update_fields(self):
+        settings = HoldingPageSettingsFactory(site=self.site, holdingpage_active=False)
+        received = self.capture_toggles()
+
+        settings.holdingpage_active = True
+        with self.captureOnCommitCallbacks(execute=True):
+            settings.save(update_fields=["holdingpage_active"])
+
+        self.assertEqual([kwargs["active"] for kwargs in received], [True])
+
     def test_sent_when_created_active(self):
         received = self.capture_toggles()
 
